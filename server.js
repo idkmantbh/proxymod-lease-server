@@ -12,6 +12,20 @@ const EXPIRE_MS = 90 * 1000; // a device that stops checking in frees its proxie
 /** device -> { keys: Map<key, ip|null>, seen: ms } */
 const devices = new Map();
 
+// Shard checks across devices: one device asks, every device's bots answer on their next sync.
+const SHARDS_ASK_MS = 60 * 1000; // a request is offered to devices for this long
+/** id -> { at, by, kind, name, min, answers: Map<device, bots[]> } (only the last few) */
+const shardRequests = new Map();
+
+/** The newest request still on offer, as devices see it: { id, kind, name, min } or null. */
+function latestShardsRequest() {
+  let last = null;
+  for (const [id, r] of shardRequests) {
+    if (Date.now() - r.at < SHARDS_ASK_MS) last = { id, kind: r.kind, name: r.name, min: r.min };
+  }
+  return last;
+}
+
 function hostOf(key) {
   const p = String(key).split('|');
   return (p.length > 1 ? p[1] : String(key)).toLowerCase();
@@ -70,7 +84,43 @@ const routes = {
       else keys.set(e.k, ip);
     }
     v.keys = keys;
-    return { others: others(b.device), rejected };
+    return { others: others(b.device), rejected, shardsRequest: latestShardsRequest() };
+  },
+  // A device asks every device for its bots' shards (kind "check"), or to pay them all to
+  // a player (kind "pay": name, min).
+  '/shards/request'(b) {
+    const kind = b.kind === 'pay' ? 'pay' : 'check';
+    const name = typeof b.name === 'string' ? b.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16) : '';
+    if (kind === 'pay' && !name) return { error: 'player name missing' };
+    const min = Number.isInteger(b.min) && b.min > 0 ? b.min : 10;
+    // random, so ids from before a restart never look like new ones
+    let id;
+    do id = crypto.randomInt(1, 2 ** 31 - 1); while (shardRequests.has(id));
+    shardRequests.set(id, { at: Date.now(), by: b.device, kind, name, min, answers: new Map() });
+    while (shardRequests.size > 10) shardRequests.delete(shardRequests.keys().next().value);
+    touch(b.device);
+    return { id };
+  },
+  // A device's answer: bots = [{ n: name, s: shards or -1 }]
+  '/shards/report'(b) {
+    const r = shardRequests.get(Number(b.id));
+    if (!r) return { ok: false };
+    const bots = [];
+    for (const e of Array.isArray(b.bots) ? b.bots.slice(0, 500) : []) {
+      if (e && typeof e.n === 'string') bots.push({ n: e.n.slice(0, 32), s: Number.isFinite(e.s) ? e.s : -1 });
+    }
+    r.answers.set(b.device, bots);
+    return { ok: true };
+  },
+  // Answers so far, and the devices that are online but haven't answered.
+  '/shards/results'(b) {
+    const r = shardRequests.get(Number(b.id));
+    if (!r) return { answers: {}, waiting: [] };
+    const answers = {};
+    for (const [d, bots] of r.answers) answers[d] = bots;
+    const waiting = [];
+    for (const d of devices.keys()) if (!r.answers.has(d)) waiting.push(d);
+    return { answers, waiting };
   },
   // Claims one proxy for this device if no other device has it (or its IP).
   '/claim'(b) {
