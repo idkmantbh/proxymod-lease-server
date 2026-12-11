@@ -1,0 +1,13 @@
+{
+  "name": "proxymod-lease-server",
+  "version": "1.0.0",
+  "description": "Keeps Proxy Mod devices from using the same proxy or IP at once",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
