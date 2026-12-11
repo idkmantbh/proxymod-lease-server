@@ -21,7 +21,7 @@ const shardRequests = new Map();
 function latestShardsRequest() {
   let last = null;
   for (const [id, r] of shardRequests) {
-    if (Date.now() - r.at < SHARDS_ASK_MS) last = { id, kind: r.kind, name: r.name, min: r.min };
+    if (Date.now() - r.at < SHARDS_ASK_MS) last = { id, kind: r.kind, name: r.name, min: r.min, cmd: r.cmd };
   }
   return last;
 }
@@ -89,14 +89,18 @@ const routes = {
   // A device asks every device for its bots' shards (kind "check"), or to pay them all to
   // a player (kind "pay": name, min).
   '/shards/request'(b) {
-    const kind = b.kind === 'pay' ? 'pay' : 'check';
+    // check / pay = shards, blocks / sellblocks = claim blocks, bal / paybal = money, cmd = any command
+    const KINDS = ['check', 'pay', 'blocks', 'sellblocks', 'bal', 'paybal', 'cmd'];
+    const kind = KINDS.includes(b.kind) ? b.kind : 'check';
     const name = typeof b.name === 'string' ? b.name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16) : '';
-    if (kind === 'pay' && !name) return { error: 'player name missing' };
+    if ((kind === 'pay' || kind === 'paybal') && !name) return { error: 'player name missing' };
+    const cmd = typeof b.cmd === 'string' ? b.cmd.replace(/^\/+/, '').replace(/[\r\n]/g, ' ').slice(0, 256) : '';
+    if (kind === 'cmd' && !cmd) return { error: 'command missing' };
     const min = Number.isInteger(b.min) && b.min > 0 ? b.min : 10;
     // random, so ids from before a restart never look like new ones
     let id;
     do id = crypto.randomInt(1, 2 ** 31 - 1); while (shardRequests.has(id));
-    shardRequests.set(id, { at: Date.now(), by: b.device, kind, name, min, answers: new Map() });
+    shardRequests.set(id, { at: Date.now(), by: b.device, kind, name, min, cmd, answers: new Map() });
     while (shardRequests.size > 10) shardRequests.delete(shardRequests.keys().next().value);
     touch(b.device);
     return { id };
