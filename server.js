@@ -36,15 +36,24 @@ function expire() {
   for (const [d, v] of devices) if (now - v.seen > EXPIRE_MS) devices.delete(d);
 }
 
-/** Device holding the same proxy, the same proxy address, or the same real IP; else null. */
+/**
+ * Device holding the same proxy or the same real IP; else null. When both real IPs are known
+ * they decide (sessions on one residential gateway exit on different IPs); otherwise the same
+ * proxy address counts as the same IP.
+ */
 function conflict(device, key, ip) {
   const host = hostOf(key);
   for (const [d, v] of devices) {
     if (d === device) continue;
     for (const [k, kip] of v.keys) {
       const kHost = hostOf(k);
-      if (k === key || kHost === host) return d;
-      if (ip && (kip === ip || kHost === ip)) return d;
+      if (k === key) return d;
+      if (ip && kip) {
+        if (ip === kip) return d;
+        continue;
+      }
+      if (kHost === host) return d;
+      if (ip && kHost === ip) return d;
       if (kip && kip === host) return d;
     }
   }
